@@ -1,0 +1,2829 @@
+# ==============================================================================
+# SINGLE-FILE GITHUB APK BUILDER — BTC Droid Miner (Android SHA-256d Stratum)
+#
+# IMPORTANT — FILE LOCATION ON GITHUB MUST BE EXACTLY:
+#   .github/workflows/build-apk.yml
+# (If it is saved in the root folder as "build-apk.yml", GitHub will NOT run it!)
+# ==============================================================================
+
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Write Android project source files
+        run: |
+          set -e
+          echo "Writing verified Android project source files..."
+          cat << '__BTC_EOF_1__' > "settings.gradle.kts"
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "BtcDroidMiner"
+          include(":app")
+          __BTC_EOF_1__
+          cat << '__BTC_EOF_2__' > "build.gradle.kts"
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          __BTC_EOF_2__
+          cat << '__BTC_EOF_3__' > "gradle.properties"
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          # Set enableNdk=true (or pass -PenableNdk=true) when Android NDK + CMake are installed
+          # to compile the ARMv8 hardware-accelerated C++ SHA-256d engine.
+          enableNdk=false
+          __BTC_EOF_3__
+          mkdir -p "gradle/wrapper"
+          cat << '__BTC_EOF_4__' > "gradle/wrapper/gradle-wrapper.properties"
+          distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          distributionUrl=https\://services.gradle.org/distributions/gradle-8.7-bin.zip
+          networkTimeout=10000
+          validateDistributionUrl=true
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
+          __BTC_EOF_4__
+          mkdir -p "app"
+          cat << '__BTC_EOF_5__' > "app/build.gradle.kts"
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          val useNdk = (project.findProperty("enableNdk")?.toString()?.toBoolean() == true)
+
+          android {
+              namespace = "com.antigravity.btcdroidminer"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.antigravity.btcdroidminer"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0.0"
+
+                  if (useNdk) {
+                      ndk {
+                          abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+                      }
+                      externalNativeBuild {
+                          cmake {
+                              cppFlags += listOf("-std=c++17", "-O3", "-ffast-math")
+                          }
+                      }
+                  }
+              }
+
+              if (useNdk) {
+                  ndkVersion = "26.3.11579264"
+                  externalNativeBuild {
+                      cmake {
+                          path = file("src/main/cpp/CMakeLists.txt")
+                          version = "3.22.1"
+                      }
+                  }
+              }
+
+              lint {
+                  checkReleaseBuilds = false
+                  abortOnError = false
+              }
+
+              val releaseKeyFile = file("release-key.jks")
+              signingConfigs {
+                  if (releaseKeyFile.exists()) {
+                      create("releaseKey") {
+                          storeFile = releaseKeyFile
+                          storePassword = "btcminer123"
+                          keyAlias = "btcminer"
+                          keyPassword = "btcminer123"
+                          enableV1Signing = true
+                          enableV2Signing = true
+                      }
+                  }
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      signingConfig = if (releaseKeyFile.exists()) {
+                          signingConfigs.getByName("releaseKey")
+                      } else {
+                          signingConfigs.getByName("debug")
+                      }
+                  }
+                  debug {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+          }
+          __BTC_EOF_5__
+          mkdir -p "app"
+          cat << '__BTC_EOF_6__' > "app/proguard-rules.pro"
+          -keepclasseswithmembernames class * {
+              native <methods>;
+          }
+          __BTC_EOF_6__
+          mkdir -p "app/src/main"
+          cat << '__BTC_EOF_7__' > "app/src/main/AndroidManifest.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.BtcDroidMiner">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".MiningService"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+              </application>
+
+          </manifest>
+          __BTC_EOF_7__
+          mkdir -p "app/src/main/cpp"
+          cat << '__BTC_EOF_8__' > "app/src/main/cpp/CMakeLists.txt"
+          cmake_minimum_required(VERSION 3.22.1)
+          project("sha256d_miner" LANGUAGES CXX)
+
+          add_library(sha256d_miner SHARED
+              miner_jni.cpp
+          )
+
+          target_compile_options(sha256d_miner PRIVATE
+              -O3
+              -DNDEBUG
+              -fvisibility=hidden
+          )
+
+          if(ANDROID_ABI STREQUAL "arm64-v8a")
+              target_compile_options(sha256d_miner PRIVATE -march=armv8-a+sha2)
+          endif()
+
+          find_library(log-lib log)
+          target_link_libraries(sha256d_miner ${log-lib})
+          __BTC_EOF_8__
+          mkdir -p "app/src/main/cpp"
+          cat << '__BTC_EOF_9__' > "app/src/main/cpp/miner_jni.cpp"
+          #include <jni.h>
+          #include <cstdint>
+          #include <cstring>
+          #include <cmath>
+
+          #if defined(__aarch64__)
+          #include <arm_neon.h>
+          #include <sys/auxv.h>
+          #ifndef HWCAP_SHA2
+          #define HWCAP_SHA2 (1 << 6)
+          #endif
+          #endif
+
+          namespace {
+
+          alignas(64) constexpr uint32_t K[64] = {
+              0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+              0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+              0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+              0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+              0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+              0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+              0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+              0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+              0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+              0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+              0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+              0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+              0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+              0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+              0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+              0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+          };
+
+          constexpr uint32_t SHA256_IV[8] = {
+              0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+              0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+          };
+
+          inline uint32_t rotr(uint32_t x, uint32_t n) {
+              return (x >> n) | (x << (32u - n));
+          }
+
+          inline uint32_t bswap32(uint32_t x) {
+              return __builtin_bswap32(x);
+          }
+
+          inline void sha256_transform_scalar(uint32_t state[8], const uint32_t block[16]) {
+              uint32_t w[64];
+              for (int i = 0; i < 16; ++i) w[i] = block[i];
+              for (int i = 16; i < 64; ++i) {
+                  uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+                  uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+                  w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+              }
+
+              uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
+              uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
+
+              for (int i = 0; i < 64; ++i) {
+                  uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+                  uint32_t ch = (e & f) ^ ((~e) & g);
+                  uint32_t temp1 = h + S1 + ch + K[i] + w[i];
+                  uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+                  uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+                  uint32_t temp2 = S0 + maj;
+
+                  h = g; g = f; f = e; e = d + temp1;
+                  d = c; c = b; b = a; a = temp1 + temp2;
+              }
+
+              state[0] += a; state[1] += b; state[2] += c; state[3] += d;
+              state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+          }
+
+          inline void sha256d_from_midstate_scalar(
+              const uint32_t mid[8],
+              uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3_be,
+              uint32_t out[8]
+          ) {
+              uint32_t tail[16] = {
+                  w0, w1, w2, w3_be,
+                  0x80000000u, 0u, 0u, 0u,
+                  0u, 0u, 0u, 0u,
+                  0u, 0u, 0u, 640u
+              };
+              uint32_t h1[8];
+              std::memcpy(h1, mid, sizeof(h1));
+              sha256_transform_scalar(h1, tail);
+
+              uint32_t blk2[16] = {
+                  h1[0], h1[1], h1[2], h1[3],
+                  h1[4], h1[5], h1[6], h1[7],
+                  0x80000000u, 0u, 0u, 0u,
+                  0u, 0u, 0u, 256u
+              };
+              std::memcpy(out, SHA256_IV, sizeof(SHA256_IV));
+              sha256_transform_scalar(out, blk2);
+          }
+
+          #if defined(__aarch64__)
+          inline void sha256_compress_arm_crypto(uint32_t state[8], const uint32_t block[16]) {
+              uint32x4_t abcd = vld1q_u32(state);
+              uint32x4_t efgh = vld1q_u32(state + 4);
+              const uint32x4_t abcd_save = abcd;
+              const uint32x4_t efgh_save = efgh;
+
+              uint32x4_t s0 = vld1q_u32(block + 0);
+              uint32x4_t s1 = vld1q_u32(block + 4);
+              uint32x4_t s2 = vld1q_u32(block + 8);
+              uint32x4_t s3 = vld1q_u32(block + 12);
+
+          #define SHA256_ROUND4(msg, koff) do { \
+                  uint32x4_t wk = vaddq_u32((msg), vld1q_u32(K + (koff))); \
+                  uint32x4_t tmp = abcd; \
+                  abcd = vsha256hq_u32(abcd, efgh, wk); \
+                  efgh = vsha256h2q_u32(efgh, tmp, wk); \
+              } while (0)
+
+              SHA256_ROUND4(s0, 0);
+              SHA256_ROUND4(s1, 4);
+              SHA256_ROUND4(s2, 8);
+              SHA256_ROUND4(s3, 12);
+
+              s0 = vsha256su1q_u32(vsha256su0q_u32(s0, s1), s2, s3); SHA256_ROUND4(s0, 16);
+              s1 = vsha256su1q_u32(vsha256su0q_u32(s1, s2), s3, s0); SHA256_ROUND4(s1, 20);
+              s2 = vsha256su1q_u32(vsha256su0q_u32(s2, s3), s0, s1); SHA256_ROUND4(s2, 24);
+              s3 = vsha256su1q_u32(vsha256su0q_u32(s3, s0), s1, s2); SHA256_ROUND4(s3, 28);
+
+              s0 = vsha256su1q_u32(vsha256su0q_u32(s0, s1), s2, s3); SHA256_ROUND4(s0, 32);
+              s1 = vsha256su1q_u32(vsha256su0q_u32(s1, s2), s3, s0); SHA256_ROUND4(s1, 36);
+              s2 = vsha256su1q_u32(vsha256su0q_u32(s2, s3), s0, s1); SHA256_ROUND4(s2, 40);
+              s3 = vsha256su1q_u32(vsha256su0q_u32(s3, s0), s1, s2); SHA256_ROUND4(s3, 44);
+
+              s0 = vsha256su1q_u32(vsha256su0q_u32(s0, s1), s2, s3); SHA256_ROUND4(s0, 48);
+              s1 = vsha256su1q_u32(vsha256su0q_u32(s1, s2), s3, s0); SHA256_ROUND4(s1, 52);
+              s2 = vsha256su1q_u32(vsha256su0q_u32(s2, s3), s0, s1); SHA256_ROUND4(s2, 56);
+              s3 = vsha256su1q_u32(vsha256su0q_u32(s3, s0), s1, s2); SHA256_ROUND4(s3, 60);
+
+          #undef SHA256_ROUND4
+
+              vst1q_u32(state, vaddq_u32(abcd, abcd_save));
+              vst1q_u32(state + 4, vaddq_u32(efgh, efgh_save));
+          }
+
+          void sha256d_from_midstate_arm_crypto(
+              const uint32_t mid[8],
+              uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3_be,
+              uint32_t out[8]
+          ) {
+              uint32_t tail[16] = {
+                  w0, w1, w2, w3_be,
+                  0x80000000u, 0u, 0u, 0u,
+                  0u, 0u, 0u, 0u,
+                  0u, 0u, 0u, 640u
+              };
+              uint32_t h1[8];
+              std::memcpy(h1, mid, sizeof(h1));
+              sha256_compress_arm_crypto(h1, tail);
+
+              uint32_t blk2[16] = {
+                  h1[0], h1[1], h1[2], h1[3],
+                  h1[4], h1[5], h1[6], h1[7],
+                  0x80000000u, 0u, 0u, 0u,
+                  0u, 0u, 0u, 256u
+              };
+              std::memcpy(out, SHA256_IV, sizeof(SHA256_IV));
+              sha256_compress_arm_crypto(out, blk2);
+          }
+          #endif
+
+          bool detect_arm_crypto() {
+          #if defined(__aarch64__)
+              unsigned long hwcap = getauxval(AT_HWCAP);
+              if ((hwcap & HWCAP_SHA2) == 0) return false;
+              // Self-verify hardware path against scalar path before enabling
+              uint32_t mid[8];
+              std::memcpy(mid, SHA256_IV, sizeof(SHA256_IV));
+              uint32_t out_hw[8], out_sw[8];
+              sha256d_from_midstate_arm_crypto(mid, 0x11223344u, 0x55667788u, 0x99aabbcdu, 0xeeff0011u, out_hw);
+              sha256d_from_midstate_scalar(mid, 0x11223344u, 0x55667788u, 0x99aabbcdu, 0xeeff0011u, out_sw);
+              return std::memcmp(out_hw, out_sw, sizeof(out_hw)) == 0;
+          #else
+              return false;
+          #endif
+          }
+
+          bool has_arm_crypto() {
+              static const bool supported = detect_arm_crypto();
+              return supported;
+          }
+
+          inline bool hash_less_or_equal_256(const uint32_t h2[8], const uint32_t target[8]) {
+              for (int i = 7; i >= 0; --i) {
+                  uint32_t hv = bswap32(h2[i]);
+                  uint32_t tv = target[i];
+                  if (hv < tv) return true;
+                  if (hv > tv) return false;
+              }
+              return true;
+          }
+
+          double hash_to_difficulty(const uint32_t h2[8]) {
+              const double diff1 = std::ldexp(65535.0, 208);
+              double val = 0.0;
+              val += static_cast<double>(bswap32(h2[7])) * std::ldexp(1.0, 224);
+              val += static_cast<double>(bswap32(h2[6])) * std::ldexp(1.0, 192);
+              val += static_cast<double>(bswap32(h2[5])) * std::ldexp(1.0, 160);
+              val += static_cast<double>(bswap32(h2[4])) * std::ldexp(1.0, 128);
+              val += static_cast<double>(bswap32(h2[3])) * std::ldexp(1.0, 96);
+              if (val <= 0.0) return 1e30;
+              return diff1 / val;
+          }
+
+          } // namespace
+
+          extern "C" JNIEXPORT jstring JNICALL
+          Java_com_antigravity_btcdroidminer_crypto_NativeSha256d_engineInfo(JNIEnv* env, jobject /*thiz*/) {
+              if (has_arm_crypto()) {
+                  return env->NewStringUTF("ARMv8 HW SHA-256");
+              }
+              return env->NewStringUTF("Native C++ Midstate");
+          }
+
+          extern "C" JNIEXPORT jdouble JNICALL
+          Java_com_antigravity_btcdroidminer_crypto_NativeSha256d_scanBatch(
+              JNIEnv* env,
+              jobject /*thiz*/,
+              jintArray midstateArr,
+              jint w0,
+              jint w1,
+              jint w2,
+              jint startNonce,
+              jint count,
+              jintArray targetWordsArr,
+              jlongArray outHitsArr
+          ) {
+              uint32_t mid[8];
+              uint32_t target[8];
+              env->GetIntArrayRegion(midstateArr, 0, 8, reinterpret_cast<jint*>(mid));
+              env->GetIntArrayRegion(targetWordsArr, 0, 8, reinterpret_cast<jint*>(target));
+
+              const uint32_t uw0 = static_cast<uint32_t>(w0);
+              const uint32_t uw1 = static_cast<uint32_t>(w1);
+              const uint32_t uw2 = static_cast<uint32_t>(w2);
+              const uint32_t baseNonce = static_cast<uint32_t>(startNonce);
+              const uint32_t total = static_cast<uint32_t>(count);
+              const uint32_t targetHi = target[7];
+
+              uint32_t bestH2[8] = {
+                  0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu,
+                  0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu
+              };
+              uint32_t bestHi = 0xFFFFFFFFu;
+              uint32_t bestNext = 0xFFFFFFFFu;
+
+              jlong hits[8];
+              int hitCount = 0;
+
+              uint32_t h2[8];
+          #if defined(__aarch64__)
+              const bool useHw = has_arm_crypto();
+          #endif
+
+              for (uint32_t i = 0; i < total; ++i) {
+                  uint32_t nonce = baseNonce + i;
+                  // Header stores nonce little-endian at bytes 76..79; SHA-256 reads bytes 76..79 big-endian.
+                  uint32_t w3_be = bswap32(nonce);
+
+          #if defined(__aarch64__)
+                  if (useHw) {
+                      sha256d_from_midstate_arm_crypto(mid, uw0, uw1, uw2, w3_be, h2);
+                  } else {
+                      sha256d_from_midstate_scalar(mid, uw0, uw1, uw2, w3_be, h2);
+                  }
+          #else
+                  sha256d_from_midstate_scalar(mid, uw0, uw1, uw2, w3_be, h2);
+          #endif
+
+                  uint32_t hi = bswap32(h2[7]);
+                  if (hi <= bestHi) {
+                      uint32_t nxt = bswap32(h2[6]);
+                      if (hi < bestHi || nxt < bestNext) {
+                          bestHi = hi;
+                          bestNext = nxt;
+                          std::memcpy(bestH2, h2, sizeof(h2));
+                      }
+                  }
+                  if (hi <= targetHi && hash_less_or_equal_256(h2, target)) {
+                      if (hitCount < 7) {
+                          hits[hitCount++] = static_cast<jlong>(nonce);
+                      }
+                  }
+              }
+
+              hits[hitCount] = -1LL;
+              env->SetLongArrayRegion(outHitsArr, 0, hitCount + 1, hits);
+              return static_cast<jdouble>(hash_to_difficulty(bestH2));
+          }
+          __BTC_EOF_9__
+          mkdir -p "app/src/main/java/com/antigravity/btcdroidminer/crypto"
+          cat << '__BTC_EOF_10__' > "app/src/main/java/com/antigravity/btcdroidminer/crypto/Sha256dEngine.kt"
+          package com.antigravity.btcdroidminer.crypto
+
+          import java.math.BigDecimal
+          import java.math.BigInteger
+          import java.math.RoundingMode
+          import java.security.MessageDigest
+
+          object NativeSha256d {
+              val isAvailable: Boolean = try {
+                  System.loadLibrary("sha256d_miner")
+                  true
+              } catch (_: Throwable) {
+                  false
+              }
+
+              external fun engineInfo(): String
+
+              external fun scanBatch(
+                  midstate: IntArray,
+                  w0: Int,
+                  w1: Int,
+                  w2: Int,
+                  startNonce: Int,
+                  count: Int,
+                  targetWords: IntArray,
+                  outHits: LongArray
+              ): Double
+          }
+
+          /**
+           * High-speed SHA-256d Bitcoin block-header engine with SHA-256 midstate precomputation.
+           * Uses ARMv8 hardware SHA-256 / Native C++ when available, and a zero-allocation
+           * Kotlin midstate loop otherwise.
+           */
+          object Sha256dEngine {
+
+              private val K = intArrayOf(
+                  0x428a2f98, 0x71374491, -0x4a3f0431, -0x164a245b,
+                  0x3956c25b, 0x59f111f1, -0x6dc07d5c, -0x54e3a12b,
+                  -0x27f85568, 0x12835b01, 0x243185be, 0x550c7dc3,
+                  0x72be5d74, -0x7f214e02, -0x6423f959, -0x3e640e8c,
+                  -0x1b64963f, -0x1041b87a, 0x0fc19dc6, 0x240ca1cc,
+                  0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+                  -0x67c1aeae, -0x57ce3993, -0x4ffcd838, -0x40a68039,
+                  -0x391ff40d, -0x2a586eb9, 0x06ca6351, 0x14292967,
+                  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+                  0x650a7354, 0x766a0abb, -0x7e3d36d2, -0x6d8dd37b,
+                  -0x5d40175f, -0x57e599b5, -0x3db47490, -0x3893ae5d,
+                  -0x2e6d17e7, -0x2966f9dc, -0x0bf1ca7b, 0x106aa070,
+                  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+                  0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+                  0x748f82ee, 0x78a5636f, -0x7b3787ec, -0x7338fdf8,
+                  -0x6f410006, -0x5baf9315, -0x41065c09, -0x398e870e
+              )
+
+              private val IV = intArrayOf(
+                  0x6a09e667, -0x4498517b, 0x3c6ef372, -0x5ab00ac6,
+                  0x510e527f, -0x64fa9774, 0x1f83d9ab, 0x5be0cd19
+              )
+
+              private val DIFF1_BIG: BigInteger = BigInteger.valueOf(0xFFFFL).shiftLeft(208)
+
+              val activeEngineName: String
+                  get() = if (NativeSha256d.isAvailable) NativeSha256d.engineInfo() else "Kotlin Midstate"
+
+              val recommendedBatchSize: Int
+                  get() = if (NativeSha256d.isAvailable) 131072 else 32768
+
+              /** Per-thread reusable buffers for zero-allocation Kotlin mining. */
+              class Scratch {
+                  val w = IntArray(64)
+                  val h1 = IntArray(8)
+                  val h2 = IntArray(8)
+                  val bestH2 = IntArray(8)
+                  val outHits = LongArray(8)
+              }
+
+              fun hexToBytes(hex: String): ByteArray {
+                  val clean = hex.trim()
+                  require(clean.length % 2 == 0) { "Invalid hex length: ${clean.length}" }
+                  val out = ByteArray(clean.length / 2)
+                  for (i in out.indices) {
+                      val hi = Character.digit(clean[i * 2], 16)
+                      val lo = Character.digit(clean[i * 2 + 1], 16)
+                      require(hi >= 0 && lo >= 0) { "Invalid hex char in $clean" }
+                      out[i] = ((hi shl 4) or lo).toByte()
+                  }
+                  return out
+              }
+
+              fun bytesToHex(bytes: ByteArray): String {
+                  val chars = CharArray(bytes.size * 2)
+                  val digits = "0123456789abcdef"
+                  for (i in bytes.indices) {
+                      val v = bytes[i].toInt() and 0xFF
+                      chars[i * 2] = digits[v ushr 4]
+                      chars[i * 2 + 1] = digits[v and 0x0F]
+                  }
+                  return String(chars)
+              }
+
+              fun sha256d(data: ByteArray): ByteArray {
+                  val md = MessageDigest.getInstance("SHA-256")
+                  val first = md.digest(data)
+                  return md.digest(first)
+              }
+
+              /** Stratum prevhash sends eight 4-byte words each byte-reversed vs. block header order. */
+              fun swapPrevhashWords(prevhashHex: String): ByteArray {
+                  val raw = hexToBytes(prevhashHex)
+                  require(raw.size == 32) { "prevhash must be 32 bytes" }
+                  val out = ByteArray(32)
+                  for (i in 0 until 32 step 4) {
+                      out[i] = raw[i + 3]
+                      out[i + 1] = raw[i + 2]
+                      out[i + 2] = raw[i + 1]
+                      out[i + 3] = raw[i]
+                  }
+                  return out
+              }
+
+              /** Builds the first 76 bytes of the 80-byte Bitcoin block header (everything before nonce). */
+              fun buildHeaderPrefix76(
+                  versionHex: String,
+                  prevhashHex: String,
+                  coinb1Hex: String,
+                  extranonce1: ByteArray,
+                  extranonce2: ByteArray,
+                  coinb2Hex: String,
+                  merkleBranchHex: List<String>,
+                  ntimeHex: String,
+                  nbitsHex: String
+              ): ByteArray {
+                  val c1 = hexToBytes(coinb1Hex)
+                  val c2 = hexToBytes(coinb2Hex)
+                  val coinbase = ByteArray(c1.size + extranonce1.size + extranonce2.size + c2.size)
+                  var pos = 0
+                  System.arraycopy(c1, 0, coinbase, pos, c1.size); pos += c1.size
+                  System.arraycopy(extranonce1, 0, coinbase, pos, extranonce1.size); pos += extranonce1.size
+                  System.arraycopy(extranonce2, 0, coinbase, pos, extranonce2.size); pos += extranonce2.size
+                  System.arraycopy(c2, 0, coinbase, pos, c2.size)
+
+                  val md = MessageDigest.getInstance("SHA-256")
+                  var merkleRoot = md.digest(md.digest(coinbase))
+                  val pairBuf = ByteArray(64)
+                  for (branchHex in merkleBranchHex) {
+                      val branchBytes = hexToBytes(branchHex)
+                      System.arraycopy(merkleRoot, 0, pairBuf, 0, 32)
+                      System.arraycopy(branchBytes, 0, pairBuf, 32, 32)
+                      merkleRoot = md.digest(md.digest(pairBuf))
+                  }
+
+                  val ver = hexToBytes(versionHex).reversedArray()
+                  val prev = swapPrevhashWords(prevhashHex)
+                  val ntime = hexToBytes(ntimeHex).reversedArray()
+                  val nbits = hexToBytes(nbitsHex).reversedArray()
+
+                  val prefix = ByteArray(76)
+                  System.arraycopy(ver, 0, prefix, 0, 4)
+                  System.arraycopy(prev, 0, prefix, 4, 32)
+                  System.arraycopy(merkleRoot, 0, prefix, 36, 32)
+                  System.arraycopy(ntime, 0, prefix, 68, 4)
+                  System.arraycopy(nbits, 0, prefix, 72, 4)
+                  return prefix
+              }
+
+              fun readBe32(buf: ByteArray, offset: Int): Int {
+                  return ((buf[offset].toInt() and 0xFF) shl 24) or
+                      ((buf[offset + 1].toInt() and 0xFF) shl 16) or
+                      ((buf[offset + 2].toInt() and 0xFF) shl 8) or
+                      (buf[offset + 3].toInt() and 0xFF)
+              }
+
+              /** Precomputes SHA-256 state after the first 64 bytes of the 80-byte block header. */
+              fun computeMidstate(prefix76: ByteArray): IntArray {
+                  val w = IntArray(64)
+                  for (i in 0 until 16) {
+                      w[i] = readBe32(prefix76, i * 4)
+                  }
+                  val state = IV.clone()
+                  compressBlock(state, w)
+                  return state
+              }
+
+              /** Converts Stratum pool difficulty into 8 unsigned 32-bit target words (index 7 = MSB). */
+              fun diffToTargetWords(diff: Double): IntArray {
+                  val safeDiff = if (diff <= 1e-12) 1e-12 else diff
+                  val targetDec = BigDecimal(DIFF1_BIG).divide(
+                      BigDecimal.valueOf(safeDiff),
+                      0,
+                      RoundingMode.FLOOR
+                  )
+                  val max256 = BigInteger.ONE.shiftLeft(256).subtract(BigInteger.ONE)
+                  val targetInt = targetDec.toBigInteger().coerceIn(BigInteger.ONE, max256)
+                  val words = IntArray(8)
+                  for (i in 0 until 8) {
+                      words[i] = targetInt.shiftRight(i * 32).and(BigInteger.valueOf(0xFFFFFFFFL)).toInt()
+                  }
+                  return words
+              }
+
+              /** Scans [count] nonces starting from [startNonce]; writes hit nonces (-1L terminated) to scratch.outHits. */
+              fun scanBatch(
+                  midstate: IntArray,
+                  w0: Int,
+                  w1: Int,
+                  w2: Int,
+                  startNonce: Int,
+                  count: Int,
+                  targetWords: IntArray,
+                  scratch: Scratch
+              ): Double {
+                  if (NativeSha256d.isAvailable) {
+                      return NativeSha256d.scanBatch(
+                          midstate, w0, w1, w2, startNonce, count, targetWords, scratch.outHits
+                      )
+                  }
+                  return scanBatchKotlin(midstate, w0, w1, w2, startNonce, count, targetWords, scratch)
+              }
+
+              private fun scanBatchKotlin(
+                  midstate: IntArray,
+                  w0: Int,
+                  w1: Int,
+                  w2: Int,
+                  startNonce: Int,
+                  count: Int,
+                  targetWords: IntArray,
+                  scratch: Scratch
+              ): Double {
+                  val w = scratch.w
+                  val h1 = scratch.h1
+                  val h2 = scratch.h2
+                  val bestH2 = scratch.bestH2
+                  val hits = scratch.outHits
+                  var hitCount = 0
+
+                  for (k in 0 until 8) bestH2[k] = -1
+                  var bestHi = -1 // 0xFFFFFFFF unsigned
+                  var bestNext = -1
+                  val targetHi = targetWords[7]
+
+                  val m0 = midstate[0]; val m1 = midstate[1]; val m2 = midstate[2]; val m3 = midstate[3]
+                  val m4 = midstate[4]; val m5 = midstate[5]; val m6 = midstate[6]; val m7 = midstate[7]
+
+                  for (i in 0 until count) {
+                      val nonce = startNonce + i
+                      val w3Be = Integer.reverseBytes(nonce)
+
+                      w[0] = w0; w[1] = w1; w[2] = w2; w[3] = w3Be
+                      w[4] = -0x80000000 // 0x80000000
+                      w[5] = 0; w[6] = 0; w[7] = 0; w[8] = 0; w[9] = 0
+                      w[10] = 0; w[11] = 0; w[12] = 0; w[13] = 0; w[14] = 0
+                      w[15] = 640
+
+                      h1[0] = m0; h1[1] = m1; h1[2] = m2; h1[3] = m3
+                      h1[4] = m4; h1[5] = m5; h1[6] = m6; h1[7] = m7
+                      compressBlock(h1, w)
+
+                      w[0] = h1[0]; w[1] = h1[1]; w[2] = h1[2]; w[3] = h1[3]
+                      w[4] = h1[4]; w[5] = h1[5]; w[6] = h1[6]; w[7] = h1[7]
+                      w[8] = -0x80000000
+                      w[9] = 0; w[10] = 0; w[11] = 0; w[12] = 0; w[13] = 0; w[14] = 0
+                      w[15] = 256
+
+                      h2[0] = IV[0]; h2[1] = IV[1]; h2[2] = IV[2]; h2[3] = IV[3]
+                      h2[4] = IV[4]; h2[5] = IV[5]; h2[6] = IV[6]; h2[7] = IV[7]
+                      compressBlock(h2, w)
+
+                      val hi = Integer.reverseBytes(h2[7])
+                      if (Integer.compareUnsigned(hi, bestHi) <= 0) {
+                          val nxt = Integer.reverseBytes(h2[6])
+                          if (Integer.compareUnsigned(hi, bestHi) < 0 ||
+                              Integer.compareUnsigned(nxt, bestNext) < 0
+                          ) {
+                              bestHi = hi
+                              bestNext = nxt
+                              System.arraycopy(h2, 0, bestH2, 0, 8)
+                          }
+                      }
+                      if (Integer.compareUnsigned(hi, targetHi) <= 0 &&
+                          hashLessOrEqual256(h2, targetWords)
+                      ) {
+                          if (hitCount < 7) {
+                              hits[hitCount++] = nonce.toLong() and 0xFFFFFFFFL
+                          }
+                      }
+                  }
+                  hits[hitCount] = -1L
+                  return hashToDifficulty(bestH2)
+              }
+
+              private fun compressBlock(state: IntArray, w: IntArray) {
+                  for (i in 16 until 64) {
+                      val v15 = w[i - 15]
+                      val s0 = Integer.rotateRight(v15, 7) xor Integer.rotateRight(v15, 18) xor (v15 ushr 3)
+                      val v2 = w[i - 2]
+                      val s1 = Integer.rotateRight(v2, 17) xor Integer.rotateRight(v2, 19) xor (v2 ushr 10)
+                      w[i] = w[i - 16] + s0 + w[i - 7] + s1
+                  }
+
+                  var a = state[0]; var b = state[1]; var c = state[2]; var d = state[3]
+                  var e = state[4]; var f = state[5]; var g = state[6]; var h = state[7]
+                  val kArr = K
+
+                  for (i in 0 until 64) {
+                      val s1 = Integer.rotateRight(e, 6) xor Integer.rotateRight(e, 11) xor Integer.rotateRight(e, 25)
+                      val ch = (e and f) xor (e.inv() and g)
+                      val temp1 = h + s1 + ch + kArr[i] + w[i]
+                      val s0 = Integer.rotateRight(a, 2) xor Integer.rotateRight(a, 13) xor Integer.rotateRight(a, 22)
+                      val maj = (a and b) xor (a and c) xor (b and c)
+                      val temp2 = s0 + maj
+
+                      h = g; g = f; f = e; e = d + temp1
+                      d = c; c = b; b = a; a = temp1 + temp2
+                  }
+
+                  state[0] += a; state[1] += b; state[2] += c; state[3] += d
+                  state[4] += e; state[5] += f; state[6] += g; state[7] += h
+              }
+
+              private fun hashLessOrEqual256(h2: IntArray, target: IntArray): Boolean {
+                  for (i in 7 downTo 0) {
+                      val hv = Integer.reverseBytes(h2[i])
+                      val tv = target[i]
+                      val cmp = Integer.compareUnsigned(hv, tv)
+                      if (cmp < 0) return true
+                      if (cmp > 0) return false
+                  }
+                  return true
+              }
+
+              private fun hashToDifficulty(h2: IntArray): Double {
+                  val diff1 = Math.scalb(65535.0, 208)
+                  var value = 0.0
+                  value += Math.scalb((Integer.reverseBytes(h2[7]).toLong() and 0xFFFFFFFFL).toDouble(), 224)
+                  value += Math.scalb((Integer.reverseBytes(h2[6]).toLong() and 0xFFFFFFFFL).toDouble(), 192)
+                  value += Math.scalb((Integer.reverseBytes(h2[5]).toLong() and 0xFFFFFFFFL).toDouble(), 160)
+                  value += Math.scalb((Integer.reverseBytes(h2[4]).toLong() and 0xFFFFFFFFL).toDouble(), 128)
+                  value += Math.scalb((Integer.reverseBytes(h2[3]).toLong() and 0xFFFFFFFFL).toDouble(), 96)
+                  return if (value <= 0.0) 1e30 else diff1 / value
+              }
+
+              /** Verifies our live Stratum->Header->Midstate->Nonce pipeline against Bitcoin Block #0 (Genesis). */
+              fun verifyGenesisSelfTest(): Boolean {
+                  val genesisCoinbase =
+                      "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff" +
+                          "4d04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72" +
+                          "206f6e206272696e6b206f66207365636f6e64206261696c6f757420666f722062616e6b73ffffffff" +
+                          "0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f" +
+                          "61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000"
+                  val cb = hexToBytes(genesisCoinbase)
+                  val c1 = bytesToHex(cb.copyOfRange(0, 50))
+                  val en1 = cb.copyOfRange(50, 54)
+                  val en2 = cb.copyOfRange(54, 58)
+                  val c2 = bytesToHex(cb.copyOfRange(58, cb.size))
+
+                  val prefix76 = buildHeaderPrefix76(
+                      versionHex = "00000001",
+                      prevhashHex = "00".repeat(32),
+                      coinb1Hex = c1,
+                      extranonce1 = en1,
+                      extranonce2 = en2,
+                      coinb2Hex = c2,
+                      merkleBranchHex = emptyList(),
+                      ntimeHex = "495fab29",
+                      nbitsHex = "1d00ffff"
+                  )
+
+                  val mid = computeMidstate(prefix76)
+                  val w0 = readBe32(prefix76, 64)
+                  val w1 = readBe32(prefix76, 68)
+                  val w2 = readBe32(prefix76, 72)
+                  val target = diffToTargetWords(1.0)
+                  val scratch = Scratch()
+
+                  val genesisNonce = 2083236893L
+                  val bestDiff = scanBatch(
+                      midstate = mid,
+                      w0 = w0,
+                      w1 = w1,
+                      w2 = w2,
+                      startNonce = (genesisNonce - 2L).toInt(),
+                      count = 5,
+                      targetWords = target,
+                      scratch = scratch
+                  )
+                  return scratch.outHits[0] == genesisNonce &&
+                      scratch.outHits[1] == -1L &&
+                      bestDiff > 2500.0
+              }
+          }
+          __BTC_EOF_10__
+          mkdir -p "app/src/main/java/com/antigravity/btcdroidminer/stratum"
+          cat << '__BTC_EOF_11__' > "app/src/main/java/com/antigravity/btcdroidminer/stratum/StratumMiner.kt"
+          package com.antigravity.btcdroidminer.stratum
+
+          import android.os.Process
+          import com.antigravity.btcdroidminer.crypto.Sha256dEngine
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import kotlinx.coroutines.flow.update
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.io.BufferedReader
+          import java.io.BufferedWriter
+          import java.io.InputStreamReader
+          import java.io.OutputStreamWriter
+          import java.net.InetSocketAddress
+          import java.net.Socket
+          import java.net.URI
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+          import java.util.concurrent.ConcurrentHashMap
+          import java.util.concurrent.LinkedBlockingQueue
+          import java.util.concurrent.TimeUnit
+          import java.util.concurrent.atomic.AtomicBoolean
+          import java.util.concurrent.atomic.AtomicInteger
+          import java.util.concurrent.atomic.AtomicLong
+          import javax.net.ssl.SSLSocket
+          import javax.net.ssl.SSLSocketFactory
+
+          data class MinerConfig(
+              val poolUrl: String,
+              val walletUser: String,
+              val password: String = "x",
+              val threads: Int = 4,
+              val thermalGuard: Boolean = true,
+              val chargeOnly: Boolean = false
+          )
+
+          data class StratumJob(
+              val jobId: String,
+              val prevhash: String,
+              val coinb1: String,
+              val coinb2: String,
+              val merkleBranch: List<String>,
+              val version: String,
+              val nbits: String,
+              val ntime: String,
+              val cleanJobs: Boolean
+          )
+
+          data class MinerStats(
+              val running: Boolean = false,
+              val pausedReason: String? = null,
+              val statusText: String = "IDLE • Ready to mine",
+              val hashrateHps: Double = 0.0,
+              val totalHashes: Long = 0L,
+              val poolDiff: Double = 0.0,
+              val bestShareDiff: Double = 0.0,
+              val acceptedShares: Int = 0,
+              val rejectedShares: Int = 0,
+              val activeThreads: Int = 0,
+              val batteryTempC: Float = 0f,
+              val isCharging: Boolean = false,
+              val logs: List<String> = listOf("[init] Engine: ${Sha256dEngine.activeEngineName}")
+          )
+
+          object MinerRepository {
+              private val _stats = MutableStateFlow(MinerStats())
+              val stats: StateFlow<MinerStats> = _stats.asStateFlow()
+
+              private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+              fun updateStats(transform: (MinerStats) -> MinerStats) {
+                  _stats.update(transform)
+              }
+
+              fun appendLog(msg: String) {
+                  val line = "[${timeFmt.format(Date())}] $msg"
+                  _stats.update { cur ->
+                      val next = (cur.logs + line).takeLast(60)
+                      cur.copy(logs = next)
+                  }
+              }
+          }
+
+          /**
+           * Multi-threaded Stratum v1 Bitcoin SHA-256d miner engine.
+           * Connects ONLY to the user's configured pool and submits shares ONLY for the user's BTC address.
+           */
+          class StratumMiner(private val config: MinerConfig) {
+
+              private data class ShareSubmission(
+                  val jobId: String,
+                  val extranonce2Hex: String,
+                  val ntimeHex: String,
+                  val nonceHex: String
+              )
+
+              private val stopFlag = AtomicBoolean(false)
+              private val pausedFlag = AtomicBoolean(false)
+              private val jobGeneration = AtomicInteger(0)
+              private val totalHashes = AtomicLong(0L)
+              private val shareQueue = LinkedBlockingQueue<ShareSubmission>(256)
+              private val pendingSubmits = ConcurrentHashMap<Int, Long>()
+              private val nextRpcId = AtomicInteger(100)
+
+              @Volatile private var currentJob: StratumJob? = null
+              @Volatile private var extranonce1: ByteArray = ByteArray(0)
+              @Volatile private var extranonce2Size: Int = 4
+              @Volatile private var currentDiff: Double = 1.0
+              @Volatile private var targetWords: IntArray = Sha256dEngine.diffToTargetWords(1.0)
+              @Volatile private var activeSocket: Socket? = null
+
+              private var workerThreads: List<Thread> = emptyList()
+              private var controlThread: Thread? = null
+              private var statsThread: Thread? = null
+
+              fun start() {
+                  if (controlThread != null) return
+                  stopFlag.set(false)
+                  totalHashes.set(0L)
+
+                  val nThreads = config.threads.coerceIn(1, Runtime.getRuntime().availableProcessors())
+                  MinerRepository.updateStats {
+                      it.copy(
+                          running = true,
+                          pausedReason = null,
+                          statusText = "CONNECTING...",
+                          hashrateHps = 0.0,
+                          totalHashes = 0L,
+                          acceptedShares = 0,
+                          rejectedShares = 0,
+                          bestShareDiff = 0.0,
+                          activeThreads = nThreads
+                      )
+                  }
+                  MinerRepository.appendLog("Starting $nThreads threads (${Sha256dEngine.activeEngineName})")
+
+                  workerThreads = (0 until nThreads).map { idx ->
+                      Thread({ workerLoop(idx, nThreads) }, "btc-worker-$idx").apply {
+                          isDaemon = true
+                          start()
+                      }
+                  }
+
+                  statsThread = Thread({ hashrateLoop() }, "btc-stats").apply {
+                      isDaemon = true
+                      start()
+                  }
+
+                  controlThread = Thread({ networkLoop() }, "btc-stratum").apply {
+                      isDaemon = true
+                      start()
+                  }
+              }
+
+              fun setPaused(paused: Boolean, reason: String?) {
+                  val prev = pausedFlag.getAndSet(paused)
+                  if (prev != paused) {
+                      if (paused) {
+                          MinerRepository.appendLog("Paused: $reason")
+                          MinerRepository.updateStats {
+                              it.copy(pausedReason = reason, statusText = "PAUSED • $reason", hashrateHps = 0.0)
+                          }
+                      } else {
+                          MinerRepository.appendLog("Resumed mining")
+                          MinerRepository.updateStats {
+                              it.copy(pausedReason = null, statusText = "MINING • Diff ${formatDiff(currentDiff)}")
+                          }
+                      }
+                  }
+              }
+
+              fun stop() {
+                  stopFlag.set(true)
+                  jobGeneration.incrementAndGet()
+                  try {
+                      activeSocket?.close()
+                  } catch (_: Throwable) {
+                  }
+                  workerThreads.forEach { it.interrupt() }
+                  controlThread?.interrupt()
+                  statsThread?.interrupt()
+                  MinerRepository.updateStats {
+                      it.copy(
+                          running = false,
+                          pausedReason = null,
+                          statusText = "STOPPED",
+                          hashrateHps = 0.0,
+                          activeThreads = 0
+                      )
+                  }
+                  MinerRepository.appendLog("Miner stopped.")
+              }
+
+              private fun workerLoop(workerIdx: Int, totalWorkers: Int) {
+                  try {
+                      Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                  } catch (_: Throwable) {
+                  }
+
+                  val scratch = Sha256dEngine.Scratch()
+                  val batchSize = Sha256dEngine.recommendedBatchSize
+
+                  while (!stopFlag.get()) {
+                      val job = currentJob
+                      if (job == null || pausedFlag.get()) {
+                          try {
+                              Thread.sleep(150)
+                          } catch (_: InterruptedException) {
+                              if (stopFlag.get()) return
+                          }
+                          continue
+                      }
+
+                      val myGen = jobGeneration.get()
+                      val en1 = extranonce1
+                      val en2Size = extranonce2Size.coerceIn(2, 8)
+                      var en2Counter = workerIdx.toLong() + (System.nanoTime() and 0xFFFFL) * totalWorkers
+
+                      while (!stopFlag.get() && !pausedFlag.get() && jobGeneration.get() == myGen) {
+                          val en2Bytes = ByteArray(en2Size)
+                          var tmp = en2Counter
+                          for (b in en2Size - 1 downTo 0) {
+                              en2Bytes[b] = (tmp and 0xFFL).toByte()
+                              tmp = tmp ushr 8
+                          }
+                          val en2Hex = Sha256dEngine.bytesToHex(en2Bytes)
+
+                          val prefix76 = Sha256dEngine.buildHeaderPrefix76(
+                              versionHex = job.version,
+                              prevhashHex = job.prevhash,
+                              coinb1Hex = job.coinb1,
+                              extranonce1 = en1,
+                              extranonce2 = en2Bytes,
+                              coinb2Hex = job.coinb2,
+                              merkleBranchHex = job.merkleBranch,
+                              ntimeHex = job.ntime,
+                              nbitsHex = job.nbits
+                          )
+                          val midstate = Sha256dEngine.computeMidstate(prefix76)
+                          val w0 = Sha256dEngine.readBe32(prefix76, 64)
+                          val w1 = Sha256dEngine.readBe32(prefix76, 68)
+                          val w2 = Sha256dEngine.readBe32(prefix76, 72)
+
+                          var nonceCursor = 0L
+                          val maxNonce = 0x1_0000_0000L
+                          while (nonceCursor < maxNonce &&
+                              !stopFlag.get() &&
+                              !pausedFlag.get() &&
+                              jobGeneration.get() == myGen
+                          ) {
+                              val count = minOf(batchSize.toLong(), maxNonce - nonceCursor).toInt()
+                              val tgt = targetWords
+                              val batchBestDiff = Sha256dEngine.scanBatch(
+                                  midstate = midstate,
+                                  w0 = w0,
+                                  w1 = w1,
+                                  w2 = w2,
+                                  startNonce = nonceCursor.toInt(),
+                                  count = count,
+                                  targetWords = tgt,
+                                  scratch = scratch
+                              )
+
+                              totalHashes.addAndGet(count.toLong())
+                              updateBestDiff(batchBestDiff)
+
+                              var hIdx = 0
+                              while (hIdx < scratch.outHits.size) {
+                                  val hitNonce = scratch.outHits[hIdx]
+                                  if (hitNonce < 0L) break
+                                  val nonceHex = String.format(Locale.US, "%08x", hitNonce)
+                                  shareQueue.offer(
+                                      ShareSubmission(
+                                          jobId = job.jobId,
+                                          extranonce2Hex = en2Hex,
+                                          ntimeHex = job.ntime,
+                                          nonceHex = nonceHex
+                                      )
+                                  )
+                                  hIdx++
+                              }
+
+                              nonceCursor += count.toLong()
+                          }
+                          en2Counter += totalWorkers.toLong()
+                      }
+                  }
+              }
+
+              private fun updateBestDiff(candidate: Double) {
+                  if (candidate.isNaN() || candidate.isInfinite() || candidate <= 0.0) return
+                  val cur = MinerRepository.stats.value.bestShareDiff
+                  if (candidate > cur) {
+                      MinerRepository.updateStats { s ->
+                          if (candidate > s.bestShareDiff) s.copy(bestShareDiff = candidate) else s
+                      }
+                  }
+              }
+
+              private fun hashrateLoop() {
+                  var lastHashes = totalHashes.get()
+                  var lastTimeNs = System.nanoTime()
+                  while (!stopFlag.get()) {
+                      try {
+                          Thread.sleep(1000)
+                      } catch (_: InterruptedException) {
+                          if (stopFlag.get()) return
+                      }
+                      val nowNs = System.nanoTime()
+                      val curHashes = totalHashes.get()
+                      val dtSec = (nowNs - lastTimeNs) / 1_000_000_000.0
+                      val rate = if (dtSec > 0.05 && !pausedFlag.get()) (curHashes - lastHashes) / dtSec else 0.0
+                      lastHashes = curHashes
+                      lastTimeNs = nowNs
+
+                      MinerRepository.updateStats { s ->
+                          s.copy(
+                              hashrateHps = rate,
+                              totalHashes = curHashes
+                          )
+                      }
+                  }
+              }
+
+              private fun networkLoop() {
+                  while (!stopFlag.get()) {
+                      try {
+                          runStratumSession()
+                      } catch (e: Throwable) {
+                          if (stopFlag.get()) break
+                          currentJob = null
+                          jobGeneration.incrementAndGet()
+                          val msg = e.message ?: e.javaClass.simpleName
+                          MinerRepository.appendLog("Connection lost: $msg (retrying in 8s)")
+                          MinerRepository.updateStats { it.copy(statusText = "RECONNECTING...") }
+                          try {
+                              Thread.sleep(8000)
+                          } catch (_: InterruptedException) {
+                              break
+                          }
+                      }
+                  }
+              }
+
+              private fun parseEndpoint(rawUrl: String): Triple<String, Int, Boolean> {
+                  val normalized = if ("://" in rawUrl) rawUrl.trim() else "stratum+tcp://${rawUrl.trim()}"
+                  val uri = URI(normalized)
+                  val scheme = (uri.scheme ?: "stratum+tcp").lowercase(Locale.US)
+                  val useTls = scheme.endsWith("ssl") || scheme.endsWith("tls")
+                  val host = uri.host ?: throw IllegalArgumentException("Invalid pool host in $rawUrl")
+                  val port = if (uri.port > 0) uri.port else if (useTls) 443 else 3333
+                  return Triple(host, port, useTls)
+              }
+
+              private fun runStratumSession() {
+                  val (host, port, useTls) = parseEndpoint(config.poolUrl)
+                  MinerRepository.appendLog("Connecting to $host:$port (TLS=$useTls)...")
+
+                  val rawSock = Socket()
+                  rawSock.tcpNoDelay = true
+                  rawSock.keepAlive = true
+                  rawSock.connect(InetSocketAddress(host, port), 20_000)
+
+                  val sock: Socket = if (useTls) {
+                      val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                      (factory.createSocket(rawSock, host, port, true) as SSLSocket).apply {
+                          startHandshake()
+                      }
+                  } else {
+                      rawSock
+                  }
+                  sock.soTimeout = 180_000
+                  activeSocket = sock
+
+                  val writer = BufferedWriter(OutputStreamWriter(sock.getOutputStream(), Charsets.UTF_8))
+                  val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                  val writeLock = Any()
+
+                  fun sendJson(obj: JSONObject) {
+                      val line = obj.toString() + "\n"
+                      synchronized(writeLock) {
+                          writer.write(line)
+                          writer.flush()
+                      }
+                  }
+
+                  val sessionOpen = AtomicBoolean(true)
+                  val submitThread = Thread({
+                      while (sessionOpen.get() && !stopFlag.get()) {
+                          val sub = try {
+                              shareQueue.poll(500, TimeUnit.MILLISECONDS)
+                          } catch (_: InterruptedException) {
+                              null
+                          } ?: continue
+
+                          val id = nextRpcId.getAndIncrement()
+                          pendingSubmits[id] = System.currentTimeMillis()
+                          val req = JSONObject().apply {
+                              put("id", id)
+                              put("method", "mining.submit")
+                              put(
+                                  "params",
+                                  JSONArray()
+                                      .put(config.walletUser)
+                                      .put(sub.jobId)
+                                      .put(sub.extranonce2Hex)
+                                      .put(sub.ntimeHex)
+                                      .put(sub.nonceHex)
+                              )
+                          }
+                          MinerRepository.appendLog("Share found! nonce=${sub.nonceHex} -> submitting")
+                          try {
+                              sendJson(req)
+                          } catch (_: Throwable) {
+                              return@Thread
+                          }
+                      }
+                  }, "btc-submitter").apply {
+                      isDaemon = true
+                      start()
+                  }
+
+                  try {
+                      sendJson(
+                          JSONObject().apply {
+                              put("id", 1)
+                              put("method", "mining.subscribe")
+                              put("params", JSONArray().put("BtcDroidMiner/1.0"))
+                          }
+                      )
+                      sendJson(
+                          JSONObject().apply {
+                              put("id", 2)
+                              put("method", "mining.authorize")
+                              put("params", JSONArray().put(config.walletUser).put(config.password))
+                          }
+                      )
+
+                      while (!stopFlag.get()) {
+                          val line = reader.readLine() ?: throw IllegalStateException("Pool closed connection")
+                          if (line.isBlank()) continue
+                          handleStratumMessage(JSONObject(line))
+                      }
+                  } finally {
+                      sessionOpen.set(false)
+                      submitThread.interrupt()
+                      try {
+                          sock.close()
+                      } catch (_: Throwable) {
+                      }
+                  }
+              }
+
+              private fun handleStratumMessage(msg: JSONObject) {
+                  val method = msg.optString("method", "")
+                  if (method.isNotEmpty()) {
+                      val params = msg.optJSONArray("params") ?: JSONArray()
+                      when (method) {
+                          "mining.set_difficulty" -> {
+                              val d = params.optDouble(0, 1.0)
+                              currentDiff = d
+                              targetWords = Sha256dEngine.diffToTargetWords(d)
+                              MinerRepository.updateStats {
+                                  it.copy(
+                                      poolDiff = d,
+                                      statusText = if (pausedFlag.get()) it.statusText else "MINING • Diff ${formatDiff(d)}"
+                                  )
+                              }
+                              MinerRepository.appendLog("Pool difficulty set to ${formatDiff(d)}")
+                          }
+
+                          "mining.set_extranonce" -> {
+                              extranonce1 = Sha256dEngine.hexToBytes(params.optString(0, ""))
+                              extranonce2Size = params.optInt(1, 4)
+                              jobGeneration.incrementAndGet()
+                          }
+
+                          "mining.notify" -> {
+                              val branchArr = params.optJSONArray(4) ?: JSONArray()
+                              val branches = ArrayList<String>(branchArr.length())
+                              for (i in 0 until branchArr.length()) {
+                                  branches.add(branchArr.getString(i))
+                              }
+                              val clean = params.optBoolean(8, false)
+                              val job = StratumJob(
+                                  jobId = params.getString(0),
+                                  prevhash = params.getString(1),
+                                  coinb1 = params.getString(2),
+                                  coinb2 = params.getString(3),
+                                  merkleBranch = branches,
+                                  version = params.getString(5),
+                                  nbits = params.getString(6),
+                                  ntime = params.getString(7),
+                                  cleanJobs = clean
+                              )
+                              currentJob = job
+                              jobGeneration.incrementAndGet()
+                              if (clean) shareQueue.clear()
+                              MinerRepository.updateStats {
+                                  it.copy(
+                                      poolDiff = currentDiff,
+                                      statusText = if (pausedFlag.get()) it.statusText else "MINING • Job ${job.jobId}"
+                                  )
+                              }
+                              MinerRepository.appendLog("New job ${job.jobId} (clean=$clean)")
+                          }
+
+                          "client.show_message" -> {
+                              MinerRepository.appendLog("Pool: ${params.optString(0)}")
+                          }
+
+                          "client.reconnect" -> {
+                              throw IllegalStateException("Pool requested reconnect")
+                          }
+                      }
+                      return
+                  }
+
+                  val id = msg.optInt("id", -1)
+                  val err = if (msg.isNull("error")) null else msg.opt("error")
+                  when (id) {
+                      1 -> {
+                          if (err != null) throw IllegalStateException("Subscribe error: $err")
+                          val res = msg.getJSONArray("result")
+                          val en1Hex = res.getString(1)
+                          extranonce1 = Sha256dEngine.hexToBytes(en1Hex)
+                          extranonce2Size = res.getInt(2)
+                          MinerRepository.appendLog("Subscribed (en1=$en1Hex, en2=${extranonce2Size}B)")
+                      }
+
+                      2 -> {
+                          val ok = msg.optBoolean("result", false)
+                          if (!ok) throw IllegalStateException("Wallet authorization rejected: $err")
+                          MinerRepository.appendLog("Authorized worker ${config.walletUser}")
+                      }
+
+                      else -> {
+                          val t0 = pendingSubmits.remove(id)
+                          if (t0 != null) {
+                              val ms = System.currentTimeMillis() - t0
+                              if (msg.optBoolean("result", false)) {
+                                  MinerRepository.updateStats { it.copy(acceptedShares = it.acceptedShares + 1) }
+                                  MinerRepository.appendLog("Share ACCEPTED (${ms}ms)")
+                              } else {
+                                  MinerRepository.updateStats { it.copy(rejectedShares = it.rejectedShares + 1) }
+                                  MinerRepository.appendLog("Share REJECTED: $err")
+                              }
+                          }
+                      }
+                  }
+              }
+
+              companion object {
+                  fun formatDiff(d: Double): String {
+                      return when {
+                          d >= 1e9 -> String.format(Locale.US, "%.2fG", d / 1e9)
+                          d >= 1e6 -> String.format(Locale.US, "%.2fM", d / 1e6)
+                          d >= 1e3 -> String.format(Locale.US, "%.1fk", d / 1e3)
+                          d >= 1.0 -> String.format(Locale.US, "%.1f", d)
+                          else -> String.format(Locale.US, "%.5f", d)
+                      }
+                  }
+
+                  /** Runs a 2.5-second multi-core local SHA-256d benchmark and returns total H/s. */
+                  fun runLocalBenchmark(threads: Int): Double {
+                      val n = threads.coerceIn(1, Runtime.getRuntime().availableProcessors())
+                      val dummyPrefix = ByteArray(76) { (it * 7 + 3).toByte() }
+                      val mid = Sha256dEngine.computeMidstate(dummyPrefix)
+                      val target = Sha256dEngine.diffToTargetWords(1e12)
+                      val batch = Sha256dEngine.recommendedBatchSize
+                      val counter = AtomicLong(0L)
+                      val running = AtomicBoolean(true)
+
+                      val startNs = System.nanoTime()
+                      val workers = (0 until n).map { idx ->
+                          Thread({
+                              val scratch = Sha256dEngine.Scratch()
+                              var nonce = idx * 1_000_000
+                              while (running.get()) {
+                                  Sha256dEngine.scanBatch(mid, 0x12345678, 0x495fab29, 0x1d00ffff, nonce, batch, target, scratch)
+                                  counter.addAndGet(batch.toLong())
+                                  nonce += batch
+                              }
+                          }, "bench-$idx").apply { start() }
+                      }
+
+                      Thread.sleep(2500)
+                      running.set(false)
+                      workers.forEach { it.join(1500) }
+                      val elapsedSec = (System.nanoTime() - startNs) / 1_000_000_000.0
+                      return counter.get() / elapsedSec
+                  }
+              }
+          }
+          __BTC_EOF_11__
+          mkdir -p "app/src/main/java/com/antigravity/btcdroidminer"
+          cat << '__BTC_EOF_12__' > "app/src/main/java/com/antigravity/btcdroidminer/MiningService.kt"
+          package com.antigravity.btcdroidminer
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.ServiceInfo
+          import android.os.BatteryManager
+          import android.os.Build
+          import android.os.IBinder
+          import android.os.PowerManager
+          import androidx.core.app.NotificationCompat
+          import com.antigravity.btcdroidminer.stratum.MinerConfig
+          import com.antigravity.btcdroidminer.stratum.MinerRepository
+          import com.antigravity.btcdroidminer.stratum.StratumMiner
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.Job
+          import kotlinx.coroutines.SupervisorJob
+          import kotlinx.coroutines.cancel
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.isActive
+          import kotlinx.coroutines.launch
+          import java.util.Locale
+
+          class MiningService : Service() {
+
+              private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+              private var miner: StratumMiner? = null
+              private var activeConfig: MinerConfig? = null
+              private var wakeLock: PowerManager.WakeLock? = null
+              private var notifJob: Job? = null
+              private var thermalOverheated = false
+              private var batteryReceiverRegistered = false
+
+              private val batteryReceiver = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context?, intent: Intent?) {
+                      if (intent == null) return
+                      val tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+                      val tempC = tempTenths / 10.0f
+                      val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                      val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                          status == BatteryManager.BATTERY_STATUS_FULL
+
+                      MinerRepository.updateStats {
+                          it.copy(batteryTempC = tempC, isCharging = isCharging)
+                      }
+                      evaluateSafetyGuards(tempC, isCharging)
+                  }
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  createNotificationChannel()
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  when (intent?.action) {
+                      ACTION_STOP -> {
+                          stopMiningAndService()
+                          return START_NOT_STICKY
+                      }
+
+                      ACTION_START -> {
+                          val cfg = MinerConfig(
+                              poolUrl = intent.getStringExtra(EXTRA_POOL_URL) ?: "stratum+tcp://solo.ckpool.org:3333",
+                              walletUser = intent.getStringExtra(EXTRA_WALLET) ?: "",
+                              password = intent.getStringExtra(EXTRA_PASSWORD) ?: "x",
+                              threads = intent.getIntExtra(EXTRA_THREADS, 4),
+                              thermalGuard = intent.getBooleanExtra(EXTRA_THERMAL, true),
+                              chargeOnly = intent.getBooleanExtra(EXTRA_CHARGE_ONLY, false)
+                          )
+                          startForegroundCompat(buildNotification("Starting BTC miner..."))
+                          startMiningSession(cfg)
+                      }
+                  }
+                  return START_NOT_STICKY
+              }
+
+              private fun startMiningSession(cfg: MinerConfig) {
+                  miner?.stop()
+                  activeConfig = cfg
+                  thermalOverheated = false
+
+                  acquireWakeLock()
+                  registerBatteryMonitor()
+
+                  val instance = StratumMiner(cfg)
+                  miner = instance
+                  instance.start()
+
+                  notifJob?.cancel()
+                  notifJob = serviceScope.launch {
+                      while (isActive) {
+                          delay(2000)
+                          val s = MinerRepository.stats.value
+                          if (!s.running) break
+                          val rateStr = formatHashrate(s.hashrateHps)
+                          val line = if (s.pausedReason != null) {
+                              "Paused (${s.pausedReason}) • ${String.format(Locale.US, "%.1f°C", s.batteryTempC)}"
+                          } else {
+                              "$rateStr • Shares ${s.acceptedShares}/${s.rejectedShares} • ${String.format(Locale.US, "%.1f°C", s.batteryTempC)}"
+                          }
+                          val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                          nm.notify(NOTIF_ID, buildNotification(line))
+                      }
+                  }
+              }
+
+              private fun evaluateSafetyGuards(tempC: Float, isCharging: Boolean) {
+                  val cfg = activeConfig ?: return
+                  val m = miner ?: return
+
+                  if (cfg.thermalGuard) {
+                      if (!thermalOverheated && tempC >= MAX_TEMP_C) {
+                          thermalOverheated = true
+                      } else if (thermalOverheated && tempC <= RESUME_TEMP_C) {
+                          thermalOverheated = false
+                      }
+                  } else {
+                      thermalOverheated = false
+                  }
+
+                  when {
+                      thermalOverheated -> m.setPaused(true, "Battery hot (${String.format(Locale.US, "%.1f°C", tempC)})")
+                      cfg.chargeOnly && !isCharging -> m.setPaused(true, "Waiting for charger")
+                      else -> m.setPaused(false, null)
+                  }
+              }
+
+              private fun registerBatteryMonitor() {
+                  if (batteryReceiverRegistered) return
+                  val sticky = registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                  batteryReceiverRegistered = true
+                  if (sticky != null) {
+                      batteryReceiver.onReceive(this, sticky)
+                  }
+              }
+
+              private fun unregisterBatteryMonitor() {
+                  if (!batteryReceiverRegistered) return
+                  try {
+                      unregisterReceiver(batteryReceiver)
+                  } catch (_: Throwable) {
+                  }
+                  batteryReceiverRegistered = false
+              }
+
+              private fun acquireWakeLock() {
+                  releaseWakeLock()
+                  val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                  wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BtcDroidMiner::MiningWakeLock").apply {
+                      setReferenceCounted(false)
+                      acquire(12 * 60 * 60 * 1000L) // max 12h per session safety cap
+                  }
+              }
+
+              private fun releaseWakeLock() {
+                  try {
+                      if (wakeLock?.isHeld == true) wakeLock?.release()
+                  } catch (_: Throwable) {
+                  }
+                  wakeLock = null
+              }
+
+              private fun stopMiningAndService() {
+                  notifJob?.cancel()
+                  miner?.stop()
+                  miner = null
+                  unregisterBatteryMonitor()
+                  releaseWakeLock()
+                  stopForeground(STOP_FOREGROUND_REMOVE)
+                  stopSelf()
+              }
+
+              override fun onDestroy() {
+                  miner?.stop()
+                  miner = null
+                  unregisterBatteryMonitor()
+                  releaseWakeLock()
+                  serviceScope.cancel()
+                  super.onDestroy()
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              private fun startForegroundCompat(notification: Notification) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                  } else {
+                      startForeground(NOTIF_ID, notification)
+                  }
+              }
+
+              private fun createNotificationChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val channel = NotificationChannel(
+                          CHANNEL_ID,
+                          "Bitcoin Mining Status",
+                          NotificationManager.IMPORTANCE_LOW
+                      ).apply {
+                          description = "Shows active Bitcoin hashrate and stop control"
+                      }
+                      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                      nm.createNotificationChannel(channel)
+                  }
+              }
+
+              private fun buildNotification(content: String): Notification {
+                  val openIntent = PendingIntent.getActivity(
+                      this,
+                      0,
+                      Intent(this, MainActivity::class.java),
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+                  val stopIntent = PendingIntent.getService(
+                      this,
+                      1,
+                      Intent(this, MiningService::class.java).apply { action = ACTION_STOP },
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+
+                  return NotificationCompat.Builder(this, CHANNEL_ID)
+                      .setSmallIcon(R.drawable.ic_stat_btc)
+                      .setContentTitle("BTC Droid Miner")
+                      .setContentText(content)
+                      .setOngoing(true)
+                      .setOnlyAlertOnce(true)
+                      .setContentIntent(openIntent)
+                      .addAction(0, "STOP", stopIntent)
+                      .build()
+              }
+
+              companion object {
+                  const val ACTION_START = "com.antigravity.btcdroidminer.START"
+                  const val ACTION_STOP = "com.antigravity.btcdroidminer.STOP"
+
+                  const val EXTRA_POOL_URL = "pool_url"
+                  const val EXTRA_WALLET = "wallet"
+                  const val EXTRA_PASSWORD = "password"
+                  const val EXTRA_THREADS = "threads"
+                  const val EXTRA_THERMAL = "thermal"
+                  const val EXTRA_CHARGE_ONLY = "charge_only"
+
+                  private const val CHANNEL_ID = "btc_mining_channel"
+                  private const val NOTIF_ID = 2100
+                  private const val MAX_TEMP_C = 44.0f
+                  private const val RESUME_TEMP_C = 41.0f
+
+                  fun formatHashrate(hps: Double): String {
+                      return when {
+                          hps >= 1e6 -> String.format(Locale.US, "%.2f MH/s", hps / 1e6)
+                          hps >= 1e3 -> String.format(Locale.US, "%.1f kH/s", hps / 1e3)
+                          else -> String.format(Locale.US, "%.0f H/s", hps)
+                      }
+                  }
+              }
+          }
+          __BTC_EOF_12__
+          mkdir -p "app/src/main/java/com/antigravity/btcdroidminer"
+          cat << '__BTC_EOF_13__' > "app/src/main/java/com/antigravity/btcdroidminer/MainActivity.kt"
+          package com.antigravity.btcdroidminer
+
+          import android.Manifest
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.content.pm.PackageManager
+          import android.content.res.ColorStateList
+          import android.os.BatteryManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.widget.EditText
+          import android.widget.SeekBar
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.app.ActivityCompat
+          import androidx.core.content.ContextCompat
+          import androidx.lifecycle.Lifecycle
+          import androidx.lifecycle.lifecycleScope
+          import androidx.lifecycle.repeatOnLifecycle
+          import com.antigravity.btcdroidminer.crypto.Sha256dEngine
+          import com.antigravity.btcdroidminer.stratum.MinerRepository
+          import com.antigravity.btcdroidminer.stratum.StratumMiner
+          import com.google.android.material.button.MaterialButton
+          import com.google.android.material.materialswitch.MaterialSwitch
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.text.NumberFormat
+          import java.util.Locale
+
+          class MainActivity : AppCompatActivity() {
+
+              private lateinit var tvSelfTest: TextView
+              private lateinit var tvEngineBadge: TextView
+              private lateinit var tvStatus: TextView
+              private lateinit var tvHashrate: TextView
+              private lateinit var tvAccepted: TextView
+              private lateinit var tvBestDiff: TextView
+              private lateinit var tvTotalHashes: TextView
+              private lateinit var tvBatteryTemp: TextView
+              private lateinit var tvSoloOdds: TextView
+              private lateinit var tvThreadsLabel: TextView
+              private lateinit var seekThreads: SeekBar
+              private lateinit var swThermalGuard: MaterialSwitch
+              private lateinit var swChargeOnly: MaterialSwitch
+              private lateinit var etPoolUrl: EditText
+              private lateinit var etWallet: EditText
+              private lateinit var etPassword: EditText
+              private lateinit var btnStartStop: MaterialButton
+              private lateinit var btnBenchmark: MaterialButton
+              private lateinit var tvLogs: TextView
+
+              private var netDifficulty: Double = 0.0
+              private var btcPriceUsd: Double = 0.0
+              private var lastBenchHps: Double = 0.0
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+                  bindViews()
+                  setupCpuControls()
+                  restorePrefs()
+                  runStartupChecks()
+                  observeMinerState()
+                  fetchLiveBtcNetworkStats()
+              }
+
+              private fun bindViews() {
+                  tvSelfTest = findViewById(R.id.tvSelfTest)
+                  tvEngineBadge = findViewById(R.id.tvEngineBadge)
+                  tvStatus = findViewById(R.id.tvStatus)
+                  tvHashrate = findViewById(R.id.tvHashrate)
+                  tvAccepted = findViewById(R.id.tvAccepted)
+                  tvBestDiff = findViewById(R.id.tvBestDiff)
+                  tvTotalHashes = findViewById(R.id.tvTotalHashes)
+                  tvBatteryTemp = findViewById(R.id.tvBatteryTemp)
+                  tvSoloOdds = findViewById(R.id.tvSoloOdds)
+                  tvThreadsLabel = findViewById(R.id.tvThreadsLabel)
+                  seekThreads = findViewById(R.id.seekThreads)
+                  swThermalGuard = findViewById(R.id.swThermalGuard)
+                  swChargeOnly = findViewById(R.id.swChargeOnly)
+                  etPoolUrl = findViewById(R.id.etPoolUrl)
+                  etWallet = findViewById(R.id.etWallet)
+                  etPassword = findViewById(R.id.etPassword)
+                  btnStartStop = findViewById(R.id.btnStartStop)
+                  btnBenchmark = findViewById(R.id.btnBenchmark)
+                  tvLogs = findViewById(R.id.tvLogs)
+
+                  findViewById<MaterialButton>(R.id.btnPresetCkpool).setOnClickListener {
+                      etPoolUrl.setText("stratum+tcp://solo.ckpool.org:3333")
+                  }
+                  findViewById<MaterialButton>(R.id.btnPresetPublicPool).setOnClickListener {
+                      etPoolUrl.setText("stratum+tcp://public-pool.io:21496")
+                  }
+                  findViewById<MaterialButton>(R.id.btnPresetBraiins).setOnClickListener {
+                      etPoolUrl.setText("stratum+tcp://stratum.braiins.com:3333")
+                  }
+
+                  btnStartStop.setOnClickListener {
+                      if (MinerRepository.stats.value.running) {
+                          stopMinerService()
+                      } else {
+                          startMinerService()
+                      }
+                  }
+
+                  btnBenchmark.setOnClickListener {
+                      runBenchmark()
+                  }
+              }
+
+              private fun setupCpuControls() {
+                  val maxCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+                  val defaultThreads = (maxCores - 1).coerceAtLeast(1)
+                  seekThreads.max = maxCores - 1
+                  seekThreads.progress = defaultThreads - 1
+                  updateThreadLabel(defaultThreads, maxCores)
+
+                  seekThreads.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                          updateThreadLabel(progress + 1, maxCores)
+                      }
+                      override fun onStartTrackingTouch(sb: SeekBar?) {}
+                      override fun onStopTrackingTouch(sb: SeekBar?) {}
+                  })
+
+                  findViewById<MaterialButton>(R.id.btnMaxThreads).setOnClickListener {
+                      seekThreads.progress = maxCores - 1
+                      updateThreadLabel(maxCores, maxCores)
+                  }
+              }
+
+              private fun selectedThreads(): Int = (seekThreads.progress + 1).coerceAtLeast(1)
+
+              private fun updateThreadLabel(selected: Int, maxCores: Int) {
+                  tvThreadsLabel.text = "CPU Threads: $selected / $maxCores cores"
+              }
+
+              private fun runStartupChecks() {
+                  tvEngineBadge.text = Sha256dEngine.activeEngineName.uppercase(Locale.US)
+                  readInitialBatterySnapshot()
+
+                  lifecycleScope.launch(Dispatchers.Default) {
+                      val ok = try {
+                          Sha256dEngine.verifyGenesisSelfTest()
+                      } catch (_: Throwable) {
+                          false
+                      }
+                      withContext(Dispatchers.Main) {
+                          tvSelfTest.text = if (ok) {
+                              "Genesis Block SHA-256d Self-Test: VERIFIED"
+                          } else {
+                              "Self-Test warning: check engine"
+                          }
+                      }
+                  }
+              }
+
+              private fun readInitialBatterySnapshot() {
+                  val sticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
+                  val tempC = sticky.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0f
+                  val status = sticky.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                  val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                      status == BatteryManager.BATTERY_STATUS_FULL
+                  tvBatteryTemp.text = formatBattery(tempC, charging)
+              }
+
+              private fun formatBattery(tempC: Float, charging: Boolean): String {
+                  if (tempC <= 0f) return "--°C"
+                  val state = if (charging) "Charging" else "Battery"
+                  return String.format(Locale.US, "%.1f°C • %s", tempC, state)
+              }
+
+              private fun observeMinerState() {
+                  val numFmt = NumberFormat.getIntegerInstance(Locale.US)
+                  val orange = ContextCompat.getColor(this, R.color.btc_orange)
+                  val red = ContextCompat.getColor(this, R.color.accent_red)
+
+                  lifecycleScope.launch {
+                      repeatOnLifecycle(Lifecycle.State.STARTED) {
+                          MinerRepository.stats.collect { s ->
+                              tvStatus.text = s.statusText
+                              val shownHps = if (s.running) s.hashrateHps else lastBenchHps
+                              tvHashrate.text = MiningService.formatHashrate(shownHps)
+                              tvAccepted.text = "${s.acceptedShares} / ${s.rejectedShares}"
+                              tvBestDiff.text = StratumMiner.formatDiff(s.bestShareDiff)
+                              tvTotalHashes.text = numFmt.format(s.totalHashes)
+                              if (s.batteryTempC > 0f) {
+                                  tvBatteryTemp.text = formatBattery(s.batteryTempC, s.isCharging)
+                              }
+                              tvLogs.text = s.logs.joinToString("\n")
+
+                              if (s.running) {
+                                  btnStartStop.text = "STOP MINING"
+                                  btnStartStop.backgroundTintList = ColorStateList.valueOf(red)
+                                  btnBenchmark.isEnabled = false
+                              } else {
+                                  btnStartStop.text = "START MINING"
+                                  btnStartStop.backgroundTintList = ColorStateList.valueOf(orange)
+                                  btnBenchmark.isEnabled = true
+                              }
+
+                              updateNetworkOddsLine(shownHps)
+                          }
+                      }
+                  }
+              }
+
+              private fun startMinerService() {
+                  val pool = etPoolUrl.text.toString().trim()
+                  val wallet = etWallet.text.toString().trim()
+                  val pass = etPassword.text.toString().trim().ifEmpty { "x" }
+
+                  if (pool.isEmpty()) {
+                      Toast.makeText(this, "Enter a Stratum pool URL", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  val baseAddr = wallet.substringBefore('.')
+                  val looksValidBtc = (baseAddr.startsWith("bc1") && baseAddr.length in 42..64) ||
+                      ((baseAddr.startsWith("1") || baseAddr.startsWith("3")) && baseAddr.length in 26..36)
+                  if (!looksValidBtc) {
+                      Toast.makeText(
+                          this,
+                          "Enter your Bitcoin wallet address (bc1..., 1..., or 3...)",
+                          Toast.LENGTH_LONG
+                      ).show()
+                      return
+                  }
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                      PackageManager.PERMISSION_GRANTED
+                  ) {
+                      ActivityCompat.requestPermissions(
+                          this,
+                          arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                          1001
+                      )
+                  }
+
+                  savePrefs(pool, wallet, pass)
+
+                  val svcIntent = Intent(this, MiningService::class.java).apply {
+                      action = MiningService.ACTION_START
+                      putExtra(MiningService.EXTRA_POOL_URL, pool)
+                      putExtra(MiningService.EXTRA_WALLET, wallet)
+                      putExtra(MiningService.EXTRA_PASSWORD, pass)
+                      putExtra(MiningService.EXTRA_THREADS, selectedThreads())
+                      putExtra(MiningService.EXTRA_THERMAL, swThermalGuard.isChecked)
+                      putExtra(MiningService.EXTRA_CHARGE_ONLY, swChargeOnly.isChecked)
+                  }
+                  ContextCompat.startForegroundService(this, svcIntent)
+              }
+
+              private fun stopMinerService() {
+                  val svcIntent = Intent(this, MiningService::class.java).apply {
+                      action = MiningService.ACTION_STOP
+                  }
+                  startService(svcIntent)
+              }
+
+              private fun runBenchmark() {
+                  val threads = selectedThreads()
+                  btnBenchmark.isEnabled = false
+                  btnStartStop.isEnabled = false
+                  tvStatus.text = "BENCHMARKING • $threads threads (2.5s)..."
+                  MinerRepository.appendLog("Running $threads-thread SHA-256d benchmark...")
+
+                  lifecycleScope.launch {
+                      val hps = withContext(Dispatchers.Default) {
+                          StratumMiner.runLocalBenchmark(threads)
+                      }
+                      lastBenchHps = hps
+                      val formatted = MiningService.formatHashrate(hps)
+                      MinerRepository.appendLog("Benchmark result: $formatted on $threads threads")
+                      tvHashrate.text = formatted
+                      tvStatus.text = "BENCHMARK DONE • $formatted"
+                      updateNetworkOddsLine(hps)
+                      btnBenchmark.isEnabled = true
+                      btnStartStop.isEnabled = true
+                  }
+              }
+
+              private fun fetchLiveBtcNetworkStats() {
+                  lifecycleScope.launch(Dispatchers.IO) {
+                      try {
+                          val diffStr = httpGet("https://blockchain.info/q/getdifficulty").trim()
+                          netDifficulty = diffStr.toDoubleOrNull() ?: 0.0
+                      } catch (_: Throwable) {
+                      }
+                      try {
+                          val priceJson = JSONObject(
+                              httpGet("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd")
+                          )
+                          btcPriceUsd = priceJson.getJSONObject("bitcoin").optDouble("usd", 0.0)
+                      } catch (_: Throwable) {
+                      }
+                      withContext(Dispatchers.Main) {
+                          val curHps = MinerRepository.stats.value.hashrateHps.takeIf { it > 0.0 } ?: lastBenchHps
+                          updateNetworkOddsLine(curHps)
+                      }
+                  }
+              }
+
+              private fun updateNetworkOddsLine(hps: Double) {
+                  if (netDifficulty <= 0.0 && btcPriceUsd <= 0.0) {
+                      tvSoloOdds.text = "Solo block reward: 3.125 BTC • Connect to a Stratum pool or tap BENCHMARK"
+                      return
+                  }
+                  val pricePart = if (btcPriceUsd > 0.0) {
+                      String.format(Locale.US, "BTC $%,.0f", btcPriceUsd)
+                  } else {
+                      "BTC"
+                  }
+                  val blockValuePart = if (btcPriceUsd > 0.0) {
+                      String.format(Locale.US, " ($%,.0f/block)", btcPriceUsd * 3.125)
+                  } else {
+                      " (3.125 BTC/block)"
+                  }
+                  if (hps > 0.0 && netDifficulty > 0.0) {
+                      // Expected hashes per BTC block = difficulty * 2^32
+                      val hashesPerBlock = netDifficulty * 4294967296.0
+                      val dailyBlockChance = (hps * 86400.0) / hashesPerBlock
+                      tvSoloOdds.text = String.format(
+                          Locale.US,
+                          "%s • Diff %.1fT%s • Daily block chance: %.2e",
+                          pricePart,
+                          netDifficulty / 1e12,
+                          blockValuePart,
+                          dailyBlockChance
+                      )
+                  } else {
+                      tvSoloOdds.text = String.format(
+                          Locale.US,
+                          "%s • Network Diff %.1fT%s • Tap BENCHMARK to test phone MH/s",
+                          pricePart,
+                          netDifficulty / 1e12,
+                          blockValuePart
+                      )
+                  }
+              }
+
+              private fun httpGet(urlStr: String): String {
+                  val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                      connectTimeout = 10_000
+                      readTimeout = 10_000
+                      requestMethod = "GET"
+                      setRequestProperty("User-Agent", "BtcDroidMiner/1.0")
+                  }
+                  return conn.inputStream.bufferedReader().use { it.readText() }
+              }
+
+              private fun savePrefs(pool: String, wallet: String, pass: String) {
+                  getSharedPreferences("btc_miner_prefs", Context.MODE_PRIVATE).edit()
+                      .putString("pool", pool)
+                      .putString("wallet", wallet)
+                      .putString("pass", pass)
+                      .putInt("threads", selectedThreads())
+                      .putBoolean("thermal", swThermalGuard.isChecked)
+                      .putBoolean("charge_only", swChargeOnly.isChecked)
+                      .apply()
+              }
+
+              private fun restorePrefs() {
+                  val prefs = getSharedPreferences("btc_miner_prefs", Context.MODE_PRIVATE)
+                  prefs.getString("pool", null)?.let { etPoolUrl.setText(it) }
+                  prefs.getString("wallet", null)?.let { etWallet.setText(it) }
+                  prefs.getString("pass", null)?.let { etPassword.setText(it) }
+                  val maxCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+                  val savedThreads = prefs.getInt("threads", (maxCores - 1).coerceAtLeast(1)).coerceIn(1, maxCores)
+                  seekThreads.progress = savedThreads - 1
+                  updateThreadLabel(savedThreads, maxCores)
+                  swThermalGuard.isChecked = prefs.getBoolean("thermal", true)
+                  swChargeOnly.isChecked = prefs.getBoolean("charge_only", false)
+              }
+          }
+          __BTC_EOF_13__
+          mkdir -p "app/src/main/res/values"
+          cat << '__BTC_EOF_14__' > "app/src/main/res/values/strings.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">BTC Droid Miner</string>
+          </resources>
+          __BTC_EOF_14__
+          mkdir -p "app/src/main/res/values"
+          cat << '__BTC_EOF_15__' > "app/src/main/res/values/colors.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="bg_dark">#0D1117</color>
+              <color name="card_dark">#161B22</color>
+              <color name="stroke_dark">#30363D</color>
+              <color name="btc_orange">#F7931A</color>
+              <color name="btc_orange_dark">#C8720A</color>
+              <color name="accent_green">#2EA043</color>
+              <color name="accent_red">#DA3633</color>
+              <color name="text_primary">#F0F6FC</color>
+              <color name="text_secondary">#8B949E</color>
+              <color name="ic_launcher_bg">#12161F</color>
+          </resources>
+          __BTC_EOF_15__
+          mkdir -p "app/src/main/res/values"
+          cat << '__BTC_EOF_16__' > "app/src/main/res/values/themes.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="Theme.BtcDroidMiner" parent="Theme.Material3.Dark.NoActionBar">
+                  <item name="colorPrimary">@color/btc_orange</item>
+                  <item name="colorOnPrimary">#000000</item>
+                  <item name="android:statusBarColor">@color/bg_dark</item>
+                  <item name="android:navigationBarColor">@color/bg_dark</item>
+                  <item name="android:windowBackground">@color/bg_dark</item>
+              </style>
+          </resources>
+          __BTC_EOF_16__
+          mkdir -p "app/src/main/res/drawable"
+          cat << '__BTC_EOF_17__' > "app/src/main/res/drawable/ic_launcher_foreground.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#F7931A"
+                  android:pathData="M54,22A32,32 0 1,1 22,54A32,32 0 0,1 54,22Z" />
+              <path
+                  android:fillColor="#0D1117"
+                  android:pathData="M46,36h10c5.5,0 9,2.8 9,7.2c0,3 -1.8,5.3 -4.6,6.3c3.6,0.9 5.8,3.5 5.8,7.2c0,5.2 -4,8.3 -10.4,8.3H46V36zM51,41v7h4.5c2.6,0 4.2,-1.3 4.2,-3.5S58.1,41 55.5,41H51zM51,53v7.5h5.2c2.9,0 4.6,-1.4 4.6,-3.8c0,-2.3 -1.7,-3.7 -4.6,-3.7H51z" />
+              <path
+                  android:fillColor="#0D1117"
+                  android:pathData="M49,31h3v6h-3zM56,31h3v6h-3zM49,64h3v6h-3zM56,64h3v6h-3z" />
+          </vector>
+          __BTC_EOF_17__
+          mkdir -p "app/src/main/res/drawable"
+          cat << '__BTC_EOF_18__' > "app/src/main/res/drawable/ic_stat_btc.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M14.5,11.2c1.2,-0.5 2,-1.5 2,-2.9c0,-2.1 -1.6,-3.3 -4.3,-3.3H11V3H9.5v2H8.5V3H7v2H5.5v2H7v10H5.5v2H7v2h1.5v-2h1v2H11v-2h1.5c3,0 4.8,-1.4 4.8,-3.8C17.3,12.8 16.2,11.6 14.5,11.2zM8.8,7h3.1c1.5,0 2.4,0.6 2.4,1.7s-0.9,1.7 -2.4,1.7H8.8V7zM12.2,17H8.8v-3.8h3.4c1.7,0 2.7,0.7 2.7,1.9S13.9,17 12.2,17z" />
+          </vector>
+          __BTC_EOF_18__
+          mkdir -p "app/src/main/res/mipmap-anydpi-v26"
+          cat << '__BTC_EOF_19__' > "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_bg" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          __BTC_EOF_19__
+          mkdir -p "app/src/main/res/mipmap-anydpi-v26"
+          cat << '__BTC_EOF_20__' > "app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_bg" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          __BTC_EOF_20__
+          mkdir -p "app/src/main/res/layout"
+          cat << '__BTC_EOF_21__' > "app/src/main/res/layout/activity_main.xml"
+          <?xml version="1.0" encoding="utf-8"?>
+          <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:app="http://schemas.android.com/apk/res-auto"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="@color/bg_dark"
+              android:fillViewport="true">
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:orientation="vertical"
+                  android:padding="16dp">
+
+                  <!-- Header -->
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:gravity="center_vertical"
+                      android:orientation="horizontal"
+                      android:paddingBottom="12dp">
+
+                      <LinearLayout
+                          android:layout_width="0dp"
+                          android:layout_height="wrap_content"
+                          android:layout_weight="1"
+                          android:orientation="vertical">
+
+                          <TextView
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:text="BTC Droid Miner"
+                              android:textColor="@color/text_primary"
+                              android:textSize="22sp"
+                              android:textStyle="bold" />
+
+                          <TextView
+                              android:id="@+id/tvSelfTest"
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:text="SHA-256d Midstate Engine"
+                              android:textColor="@color/text_secondary"
+                              android:textSize="12sp" />
+                      </LinearLayout>
+
+                      <TextView
+                          android:id="@+id/tvEngineBadge"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:background="@color/card_dark"
+                          android:paddingHorizontal="10dp"
+                          android:paddingVertical="5dp"
+                          android:text="MIDSTATE"
+                          android:textColor="@color/btc_orange"
+                          android:textSize="11sp"
+                          android:textStyle="bold" />
+                  </LinearLayout>
+
+                  <!-- Live Hashrate Dashboard Card -->
+                  <com.google.android.material.card.MaterialCardView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginBottom="12dp"
+                      app:cardBackgroundColor="@color/card_dark"
+                      app:cardCornerRadius="12dp"
+                      app:strokeColor="@color/stroke_dark"
+                      app:strokeWidth="1dp">
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="vertical"
+                          android:padding="16dp">
+
+                          <TextView
+                              android:id="@+id/tvStatus"
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:text="IDLE • Ready to mine"
+                              android:textColor="@color/text_secondary"
+                              android:textSize="12sp"
+                              android:textStyle="bold" />
+
+                          <TextView
+                              android:id="@+id/tvHashrate"
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="4dp"
+                              android:text="0.00 MH/s"
+                              android:textColor="@color/btc_orange"
+                              android:textSize="34sp"
+                              android:textStyle="bold" />
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="12dp"
+                              android:orientation="horizontal">
+
+                              <LinearLayout
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:orientation="vertical">
+
+                                  <TextView
+                                      android:layout_width="wrap_content"
+                                      android:layout_height="wrap_content"
+                                      android:text="SHARES (OK / REJ)"
+                                      android:textColor="@color/text_secondary"
+                                      android:textSize="11sp" />
+
+                                  <TextView
+                                      android:id="@+id/tvAccepted"
+                                      android:layout_width="wrap_content"
+                                      android:layout_height="wrap_content"
+                                      android:text="0 / 0"
+                                      android:textColor="@color/text_primary"
+                                      android:textSize="16sp"
+                                      android:textStyle="bold" />
+                              </LinearLayout>
+
+                              <LinearLayout
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:orientation="vertical">
+
+                                  <TextView
+                                      android:layout_width="wrap_content"
+                                      android:layout_height="wrap_content"
+                                      android:text="BEST SHARE DIFF"
+                                      android:textColor="@color/text_secondary"
+                                      android:textSize="11sp" />
+
+                                  <TextView
+                                      android:id="@+id/tvBestDiff"
+                                      android:layout_width="wrap_content"
+                                      android:layout_height="wrap_content"
+                                      android:text="0.00"
+                                      android:textColor="@color/text_primary"
+                                      android:textSize="16sp"
+                                      android:textStyle="bold" />
+                              </LinearLayout>
+                          </LinearLayout>
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="10dp"
+                              android:orientation="horizontal">
+
+                              <LinearLayout
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:orientation="vertical">
+
+                                  <TextView
+                                      android:layout_width="wrap_content"
+                                      android:layout_height="wrap_content"
+                                      android:text="TOTAL HASHES"
+                                      android:textColor="@color/text_secondary"
+                                      android:textSize="11sp" />
+
+                                  <TextView
+                                      android:id="@+id/tvTotalHashes"
+                                      android:layout_width="wrap_content"
+                                      android:layout_height="wrap_content"
+                                      android:text="0"
+                                      android:textColor="@color/text_primary"
+                                      android:textSize="15sp"
+                                      android:textStyle="bold" />
+                              </LinearLayout>
+
+                              <LinearLayout
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:orientation="vertical">
+
+                                  <TextView
+                                      android:layout_width="wrap_content"
+                                      android:layout_height="wrap_content"
+                                      android:text="BATTERY &amp; TEMP"
+                                      android:textColor="@color/text_secondary"
+                                      android:textSize="11sp" />
+
+                                  <TextView
+                                      android:id="@+id/tvBatteryTemp"
+                                      android:layout_width="wrap_content"
+                                      android:layout_height="wrap_content"
+                                      android:text="--°C"
+                                      android:textColor="@color/text_primary"
+                                      android:textSize="15sp"
+                                      android:textStyle="bold" />
+                              </LinearLayout>
+                          </LinearLayout>
+
+                          <TextView
+                              android:id="@+id/tvSoloOdds"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="12dp"
+                              android:text="Fetching live BTC price &amp; difficulty..."
+                              android:textColor="@color/text_secondary"
+                              android:textSize="12sp" />
+                      </LinearLayout>
+                  </com.google.android.material.card.MaterialCardView>
+
+                  <!-- Action Buttons -->
+                  <LinearLayout
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginBottom="12dp"
+                      android:orientation="horizontal">
+
+                      <com.google.android.material.button.MaterialButton
+                          android:id="@+id/btnStartStop"
+                          android:layout_width="0dp"
+                          android:layout_height="54dp"
+                          android:layout_weight="1"
+                          android:text="START MINING"
+                          android:textAllCaps="true"
+                          android:textStyle="bold"
+                          app:backgroundTint="@color/btc_orange"
+                          app:cornerRadius="10dp" />
+
+                      <com.google.android.material.button.MaterialButton
+                          android:id="@+id/btnBenchmark"
+                          style="@style/Widget.Material3.Button.OutlinedButton"
+                          android:layout_width="wrap_content"
+                          android:layout_height="54dp"
+                          android:layout_marginStart="8dp"
+                          android:text="BENCHMARK"
+                          android:textColor="@color/btc_orange"
+                          app:cornerRadius="10dp"
+                          app:strokeColor="@color/btc_orange" />
+                  </LinearLayout>
+
+                  <!-- Performance & Safety Tuning -->
+                  <com.google.android.material.card.MaterialCardView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginBottom="12dp"
+                      app:cardBackgroundColor="@color/card_dark"
+                      app:cardCornerRadius="12dp"
+                      app:strokeColor="@color/stroke_dark"
+                      app:strokeWidth="1dp">
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="vertical"
+                          android:padding="16dp">
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:gravity="center_vertical"
+                              android:orientation="horizontal">
+
+                              <TextView
+                                  android:id="@+id/tvThreadsLabel"
+                                  android:layout_width="0dp"
+                                  android:layout_height="wrap_content"
+                                  android:layout_weight="1"
+                                  android:text="CPU Threads: 4"
+                                  android:textColor="@color/text_primary"
+                                  android:textSize="14sp"
+                                  android:textStyle="bold" />
+
+                              <com.google.android.material.button.MaterialButton
+                                  android:id="@+id/btnMaxThreads"
+                                  style="@style/Widget.Material3.Button.TextButton"
+                                  android:layout_width="wrap_content"
+                                  android:layout_height="36dp"
+                                  android:insetTop="0dp"
+                                  android:insetBottom="0dp"
+                                  android:text="MAX CORES"
+                                  android:textColor="@color/btc_orange"
+                                  android:textSize="12sp" />
+                          </LinearLayout>
+
+                          <SeekBar
+                              android:id="@+id/seekThreads"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="4dp"
+                              android:max="8"
+                              android:progress="4" />
+
+                          <com.google.android.material.materialswitch.MaterialSwitch
+                              android:id="@+id/swThermalGuard"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="8dp"
+                              android:checked="true"
+                              android:text="Thermal Guard (pause above 44°C)"
+                              android:textColor="@color/text_primary"
+                              android:textSize="13sp" />
+
+                          <com.google.android.material.materialswitch.MaterialSwitch
+                              android:id="@+id/swChargeOnly"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:checked="false"
+                              android:text="Mine only while charging"
+                              android:textColor="@color/text_primary"
+                              android:textSize="13sp" />
+                      </LinearLayout>
+                  </com.google.android.material.card.MaterialCardView>
+
+                  <!-- Stratum Pool & Wallet Configuration -->
+                  <com.google.android.material.card.MaterialCardView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginBottom="12dp"
+                      app:cardBackgroundColor="@color/card_dark"
+                      app:cardCornerRadius="12dp"
+                      app:strokeColor="@color/stroke_dark"
+                      app:strokeWidth="1dp">
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="vertical"
+                          android:padding="16dp">
+
+                          <TextView
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:text="BITCOIN POOL &amp; WALLET"
+                              android:textColor="@color/text_secondary"
+                              android:textSize="11sp"
+                              android:textStyle="bold" />
+
+                          <LinearLayout
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="8dp"
+                              android:orientation="horizontal">
+
+                              <com.google.android.material.button.MaterialButton
+                                  android:id="@+id/btnPresetCkpool"
+                                  style="@style/Widget.Material3.Button.OutlinedButton"
+                                  android:layout_width="0dp"
+                                  android:layout_height="38dp"
+                                  android:layout_weight="1"
+                                  android:insetTop="0dp"
+                                  android:insetBottom="0dp"
+                                  android:text="CKPool Solo"
+                                  android:textSize="11sp" />
+
+                              <com.google.android.material.button.MaterialButton
+                                  android:id="@+id/btnPresetPublicPool"
+                                  style="@style/Widget.Material3.Button.OutlinedButton"
+                                  android:layout_width="0dp"
+                                  android:layout_height="38dp"
+                                  android:layout_marginStart="6dp"
+                                  android:layout_weight="1"
+                                  android:insetTop="0dp"
+                                  android:insetBottom="0dp"
+                                  android:text="Public-Pool"
+                                  android:textSize="11sp" />
+
+                              <com.google.android.material.button.MaterialButton
+                                  android:id="@+id/btnPresetBraiins"
+                                  style="@style/Widget.Material3.Button.OutlinedButton"
+                                  android:layout_width="0dp"
+                                  android:layout_height="38dp"
+                                  android:layout_marginStart="6dp"
+                                  android:layout_weight="1"
+                                  android:insetTop="0dp"
+                                  android:insetBottom="0dp"
+                                  android:text="Braiins Pool"
+                                  android:textSize="11sp" />
+                          </LinearLayout>
+
+                          <EditText
+                              android:id="@+id/etPoolUrl"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="10dp"
+                              android:backgroundTint="@color/stroke_dark"
+                              android:hint="stratum+tcp://solo.ckpool.org:3333"
+                              android:inputType="textUri"
+                              android:singleLine="true"
+                              android:text="stratum+tcp://solo.ckpool.org:3333"
+                              android:textColor="@color/text_primary"
+                              android:textColorHint="@color/text_secondary"
+                              android:textSize="13sp" />
+
+                          <EditText
+                              android:id="@+id/etWallet"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="6dp"
+                              android:backgroundTint="@color/stroke_dark"
+                              android:hint="Your BTC address (bc1q... or 1... or 3...).android"
+                              android:inputType="textNoSuggestions"
+                              android:singleLine="true"
+                              android:textColor="@color/text_primary"
+                              android:textColorHint="@color/text_secondary"
+                              android:textSize="13sp" />
+
+                          <EditText
+                              android:id="@+id/etPassword"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="6dp"
+                              android:backgroundTint="@color/stroke_dark"
+                              android:hint="Pool password (usually x)"
+                              android:inputType="textNoSuggestions"
+                              android:singleLine="true"
+                              android:text="x"
+                              android:textColor="@color/text_primary"
+                              android:textColorHint="@color/text_secondary"
+                              android:textSize="13sp" />
+                      </LinearLayout>
+                  </com.google.android.material.card.MaterialCardView>
+
+                  <!-- Live Stratum Log Console -->
+                  <com.google.android.material.card.MaterialCardView
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      app:cardBackgroundColor="@color/card_dark"
+                      app:cardCornerRadius="12dp"
+                      app:strokeColor="@color/stroke_dark"
+                      app:strokeWidth="1dp">
+
+                      <LinearLayout
+                          android:layout_width="match_parent"
+                          android:layout_height="wrap_content"
+                          android:orientation="vertical"
+                          android:padding="14dp">
+
+                          <TextView
+                              android:layout_width="wrap_content"
+                              android:layout_height="wrap_content"
+                              android:text="STRATUM &amp; MINER LOG"
+                              android:textColor="@color/text_secondary"
+                              android:textSize="11sp"
+                              android:textStyle="bold" />
+
+                          <TextView
+                              android:id="@+id/tvLogs"
+                              android:layout_width="match_parent"
+                              android:layout_height="wrap_content"
+                              android:layout_marginTop="6dp"
+                              android:fontFamily="monospace"
+                              android:minLines="6"
+                              android:text="[init] Ready.\n"
+                              android:textColor="@color/text_primary"
+                              android:textSize="11sp" />
+                      </LinearLayout>
+                  </com.google.android.material.card.MaterialCardView>
+
+              </LinearLayout>
+          </ScrollView>
+          __BTC_EOF_21__
+          echo "All 21 Android project source files written."
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK, NDK 26, CMake & Signing Key
+        run: |
+          set -e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_HOME"
+
+          SDKMGR=""
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          else
+            FOUND_MGR=$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$FOUND_MGR" ] && [ -x "$FOUND_MGR" ]; then
+              SDKMGR="$FOUND_MGR"
+            fi
+          fi
+
+          if [ -z "$SDKMGR" ]; then
+            echo "Bootstrapping official Android command-line tools..."
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
+            rm -rf /tmp/cmdtools "$ANDROID_HOME/cmdline-tools/latest"
+            mkdir -p /tmp/cmdtools "$ANDROID_HOME/cmdline-tools"
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+            mv /tmp/cmdtools/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+            SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "Using sdkmanager: $SDKMGR"
+          set +o pipefail
+          yes | "$SDKMGR" --sdk_root="$ANDROID_HOME" --licenses > /dev/null
+          set -o pipefail
+
+          "$SDKMGR" --sdk_root="$ANDROID_HOME" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
+
+          printf "sdk.dir=%s\n" "$ANDROID_HOME" > local.properties
+
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          rm -f app/release-key.jks
+          keytool -genkeypair -v \
+            -keystore app/release-key.jks \
+            -storepass btcminer123 -alias btcminer -keypass btcminer123 \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=BtcDroidMiner,O=OpenSource,C=US"
+
+      - name: Compile & Verify Signed Release APK
+        run: |
+          set -e
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle-8.7.zip
+          unzip -q -o /tmp/gradle-8.7.zip -d /tmp/gradle
+          GRADLE_BIN="/tmp/gradle/gradle-8.7/bin/gradle"
+
+          if ! "$GRADLE_BIN" assembleRelease -PenableNdk=true --no-daemon --stacktrace; then
+            echo "::warning::NDK build failed; falling back to pure Kotlin Midstate APK build..."
+            "$GRADLE_BIN" assembleRelease -PenableNdk=false --no-daemon --stacktrace
+          fi
+
+          mkdir -p dist
+          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "ERROR: No APK produced!"
+            exit 1
+          fi
+          cp "$APK_PATH" dist/BtcDroidMiner.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/BtcDroidMiner.apk
+          ls -lh dist/BtcDroidMiner.apk
+
+      - name: Upload APK Artifact (Actions tab)
+        uses: actions/upload-artifact@v4
+        with:
+          name: BtcDroidMiner-APK
+          path: dist/BtcDroidMiner.apk
+
+      - name: Publish Direct-Download APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest-apk --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest-apk dist/BtcDroidMiner.apk \
+            --title "BTC Droid Miner APK" \
+            --notes "Tap **BtcDroidMiner.apk** below on your Android phone to download and install." || true
